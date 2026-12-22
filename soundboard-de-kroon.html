@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soundboard musical De kroon</title>
+<style>
+  :root { --bg:#26303f; --knop:#e9e2d0; --inkt:#232a36; --rand:#c9a24b; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column;
+         background:var(--bg); color:var(--knop); font-family:Georgia,"Times New Roman",serif; }
+  h1 { font-size:clamp(1rem,2.5vw,1.5rem); font-weight:normal; padding:20px 24px; }
+  main { flex:1; display:flex; align-items:center; justify-content:center;
+         gap:clamp(12px,3vw,40px); padding:16px 16px 48px; }
+  button { --maat:min(27vw,55vh,240px); width:var(--maat); height:var(--maat);
+           display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12%;
+           background:var(--knop); color:var(--inkt); border:0; border-radius:18px;
+           box-shadow:0 8px 0 var(--rand); font:bold calc(var(--maat) * .18) Georgia,serif;
+           cursor:pointer; touch-action:manipulation; user-select:none; -webkit-user-select:none;
+           -webkit-tap-highlight-color:transparent; transition:transform .06s,box-shadow .06s; }
+  kbd { font:bold calc(var(--maat) * .13) system-ui,sans-serif; width:1.9em; height:1.9em;
+        display:grid; place-items:center; border:2px solid var(--inkt); border-radius:8px; }
+  button.aan { transform:translateY(6px); box-shadow:0 2px 0 var(--rand); background:#fff6dc; }
+  button:focus-visible { outline:4px solid #8fc3ff; outline-offset:4px; }
+  @media (orientation:portrait) and (max-width:700px) {
+    main { flex-direction:column; gap:24px; }
+    button { --maat:min(62vw,23vh,240px); }
+  }
+</style>
+</head>
+<body>
+<h1>Soundboard musical De kroon</h1>
+<main>
+  <button type="button" data-geluid="stap" data-toets="s">Stap<kbd>S</kbd></button>
+  <button type="button" data-geluid="val" data-toets="v">Val<kbd>V</kbd></button>
+  <button type="button" data-geluid="worp" data-toets="w">Worp<kbd>W</kbd></button>
+</main>
+<script>
+let ac, uit, doel, galm, wit, bruin;
+
+function start() {
+  if (!ac) {
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -10; comp.ratio.value = 8; comp.release.value = .3;
+    comp.connect(ac.destination);
+    uit = ac.createGain(); uit.gain.value = .8; uit.connect(comp);
+    doel = uit;
+
+    // zaalgalm
+    const n = ac.sampleRate * 1.6, ir = ac.createBuffer(2, n, ac.sampleRate);
+    for (let k = 0; k < 2; k++) {
+      const d = ir.getChannelData(k);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+    }
+    const conv = ac.createConvolver(); conv.buffer = ir;
+    galm = ac.createGain(); galm.gain.value = .25;
+    galm.connect(conv); conv.connect(uit);
+
+    wit = ac.createBuffer(1, ac.sampleRate * 4, ac.sampleRate);
+    bruin = ac.createBuffer(1, ac.sampleRate * 4, ac.sampleRate);
+    const w = wit.getChannelData(0), b = bruin.getChannelData(0);
+    let vorige = 0;
+    for (let i = 0; i < w.length; i++) {
+      w[i] = Math.random() * 2 - 1;
+      vorige = (vorige + .02 * w[i]) / 1.02;
+      b[i] = vorige * 3.5;
+    }
+  }
+  if (ac.state !== 'running') ac.resume();
+}
+
+function omhulling(t, piek, aanzet, duur, metGalm) {
+  const g = ac.createGain();
+  g.gain.setValueAtTime(.0001, t);
+  g.gain.exponentialRampToValueAtTime(piek, t + aanzet);
+  g.gain.exponentialRampToValueAtTime(.0001, t + aanzet + duur);
+  g.connect(doel);
+  if (metGalm) g.connect(galm);
+  return g;
+}
+
+// dalende toon: het gewicht van een klap
+function toon(t, van, naar, piek, duur, vorm = 'sine', aanzet = .005) {
+  const o = ac.createOscillator();
+  o.type = vorm;
+  o.frequency.setValueAtTime(van, t);
+  o.frequency.exponentialRampToValueAtTime(naar, t + duur);
+  o.connect(omhulling(t, piek, aanzet, duur, true));
+  o.start(t); o.stop(t + aanzet + duur + .1);
+}
+
+// gefilterde ruis: gruis, gerommel, suizen
+function ruis(t, buffer, type, van, naar, piek, aanzet, duur, q = .7) {
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter();
+  s.buffer = buffer; s.loop = true;
+  f.type = type; f.Q.value = q;
+  f.frequency.setValueAtTime(van, t);
+  f.frequency.exponentialRampToValueAtTime(naar, t + aanzet + duur);
+  s.connect(f); f.connect(omhulling(t, piek, aanzet, duur, true));
+  s.start(t, Math.random() * 3); s.stop(t + aanzet + duur + .1);
+}
+
+// oversturing geeft de rauwe klank van een explosie
+function oversturing() {
+  const v = ac.createWaveShaper(), c = new Float32Array(1024);
+  for (let i = 0; i < 1024; i++) c[i] = Math.tanh(4 * (i / 511.5 - 1));
+  v.curve = c; v.connect(uit);
+  return v;
+}
+
+const geluiden = {
+  stap(t) {
+    toon(t, 75, 24, 1.3, 1.1);
+    toon(t, 150, 40, .7, .35, 'triangle');            // hoorbaar op kleine speakers
+    doel = oversturing();
+    toon(t, 100, 35, .7, .4);
+    ruis(t, wit, 'lowpass', 900, 80, .7, .004, .3);
+    doel = uit;
+    toon(t + .05, 46, 28, .7, 2.2);                   // diepe nadreun
+    ruis(t + .05, bruin, 'lowpass', 190, 40, 1.6, .06, 3);
+    for (let i = 1; i < 10; i++)                      // planken rammelen
+      ruis(t + .11 * i + Math.random() * .04, wit, 'bandpass', 360, 200, .28 / i, .005, .09, 3);
+  },
+  val(t) {
+    // twee keer dezelfde klap, die vloeiend in elkaar overlopen
+    const klap = (tijd, k, aanzet, fel = 1) => {   // fel: scherpte van de klank
+      toon(tijd, 80, 22, 1.5 * k, 1.8, 'sine', aanzet);
+      toon(tijd, 160, 36, .85 * k * fel, .55, 'triangle', aanzet);
+      doel = oversturing();
+      toon(tijd, 110, 30, .85 * k * fel, .7, 'sine', aanzet);
+      ruis(tijd, wit, 'lowpass', 1200 * fel, 70, .95 * k * fel, aanzet, .6);
+      doel = uit;
+    };
+    klap(t, .85, .015, .8);                            // knieën
+    ruis(t, bruin, 'lowpass', 240, 60, 1.8, .55, 1.3);  // brug tussen de klappen
+    const t2 = t + .68;
+    klap(t2, 1, .11, .65);                            // hele lichaam, zachte aanzet
+    toon(t2, 48, 24, 1.1, 4, 'sine', .1);             // diepe nadreun
+    ruis(t2, bruin, 'lowpass', 240, 32, 2.2, .12, 6);
+    [[.35, .6], [.75, .3]].forEach(([na, kracht]) => {
+      toon(t2 + na, 70, 25, kracht, .9, 'sine', .05);
+      ruis(t2 + na, bruin, 'lowpass', 350, 50, kracht, .08, .8);
+    });
+    for (let i = 1; i < 18; i++)                       // vloer rammelt uit
+      ruis(t2 + .13 * i + Math.random() * .05, wit, 'bandpass', 340, 180, .35 / i, .005, .1, 3);
+  },
+  worp(t) {
+    ruis(t, wit, 'bandpass', 250, 1300, 1.4, .32, .2, 4);   // een zwiep van de slinger
+    ruis(t + .45, wit, 'bandpass', 3200, 900, .9, .12, .38, 7); // suizende steen
+    const raak = t + .94;                                   // inslag
+    ruis(raak, wit, 'highpass', 1800, 900, .9, .002, .06);
+    toon(raak, 420, 90, .8, .12, 'triangle');
+    toon(raak, 140, 45, .9, .25);
+  }
+};
+
+const knoppen = document.querySelectorAll('button');
+
+// elke druk maakt nieuwe geluidsbronnen, dus niets wordt afgekapt
+function speel(knop) {
+  start();
+  geluiden[knop.dataset.geluid](ac.currentTime + .01);
+  knop.classList.add('aan');
+  clearTimeout(knop.timer);
+  knop.timer = setTimeout(() => knop.classList.remove('aan'), 130);
+}
+
+knoppen.forEach(knop => {
+  knop.addEventListener('pointerdown', e => { if (e.button === 0) speel(knop); });
+  // Enter of spatie op een geselecteerde knop
+  knop.addEventListener('click', e => { if (e.detail === 0) speel(knop); });
+});
+
+document.addEventListener('keydown', e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const knop = [...knoppen].find(k => k.dataset.toets === e.key.toLowerCase());
+  if (knop) speel(knop);
+});
+
+// telefoons geven geluid pas vrij na loslaten van een aanraking
+document.addEventListener('touchend', () => { if (ac && ac.state !== 'running') ac.resume(); });
+</script>
+</body>
+</html>
